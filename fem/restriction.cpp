@@ -2389,4 +2389,287 @@ Vector GetLVectorFaceNbrData(
    return Vector();
 }
 
+void FaceElementRestriction::SetFaceDofsScatterIndices1(const Mesh::FaceInformation &face, const int face_index)
+{
+   MFEM_ASSERT(!(face.IsNonconformingCoarse()),
+               "This method should not be used on nonconforming coarse faces.");
+   
+   const int elem_index = face.element[0].index;
+   
+   Array<int> vdofs;
+   auto fe_t = dynamic_cast<const TensorBasisElement *>(fes->GetTypicalFE());
+   auto dof_map = fe_t->GetDofMap();
+   fes->GetElementVDofs(elem_index, vdofs);
+
+   for (int i_dof_elem1 = 0; i_dof_elem1 < elem_dofs; ++i_dof_elem1)
+   {
+      int edid = dof_map[i_dof_elem1];
+      int gdid = (edid < 0)? - 1 - vdofs[-edid-1] : vdofs[edid]; 
+      scatter_indices[0 + i_dof_elem1*nside + face_index*nside*elem_dofs] = gdid;
+      if(gdid < 0)
+      {
+         ++gather_offsets[-gdid];
+      }
+      else 
+      {
+         ++gather_offsets[gdid+1];
+      }
+   }
+}
+
+void FaceElementRestriction::SetSharedFaceDofsScatterIndices2(const Mesh::FaceInformation &face, const int face_index)
+{
+#ifdef MFEM_USE_MPI
+   MFEM_ASSERT(face.IsShared(),
+               "This method should only be used on shared faces.");
+   const int elem_index = face.element[1].index;
+   
+   auto fe_t = dynamic_cast<const TensorBasisElement *>(fes->GetTypicalFE());
+   auto dof_map = fe_t->GetDofMap();
+   
+   Array<int> vdofs;
+   pfes->GetFaceNbrElementVDofs(elem_index, vdofs);
+
+   for (int i_dof_elem2 = 0; i_dof_elem2 < elem_dofs; ++i_dof_elem2)
+   {
+      int edid = dof_map[i_dof_elem2];
+      int gdid = (edid < 0)? - 1 - vdofs[-edid-1] : vdofs[edid]; 
+      // Trick to differentiate dof location inter/shared
+      scatter_indices[1 + i_dof_elem2*nside + face_index*nside*elem_dofs] = (gdid<0)? gdid-ndofs : gdid+ndofs;
+   }
+#endif
+}
+
+void FaceElementRestriction::SetFaceDofsScatterIndices2(const Mesh::FaceInformation &face, const int face_index)
+{
+   MFEM_ASSERT(face.IsLocal(),
+               "This method should only be used on local faces.");
+   const int elem_index = face.element[1].index;
+   
+   auto fe_t = dynamic_cast<const TensorBasisElement *>(fes->GetTypicalFE());
+   auto dof_map = fe_t->GetDofMap();
+   
+   Array<int> vdofs;
+   pfes->GetElementVDofs(elem_index, vdofs);
+
+   for (int i_dof_elem2 = 0; i_dof_elem2 < elem_dofs; ++i_dof_elem2)
+   {
+      int edid = dof_map[i_dof_elem2];
+      int gdid = (edid < 0)? - 1 - vdofs[-edid-1] : vdofs[edid]; 
+      scatter_indices[1 + i_dof_elem2*nside + face_index*nside*elem_dofs] = gdid;
+      if(gdid < 0)
+      {
+         ++gather_offsets[-gdid];
+      }
+      else 
+      {
+         ++gather_offsets[gdid+1];
+      }
+   }
+}
+
+void FaceElementRestriction::ComputeScatterIndicesAndOffsets()
+{
+   gather_offsets = 0;
+   
+   int face_id = 0;
+   for(int f = 0; f<fes->GetNF(); ++f)
+   {
+      Mesh::FaceInformation face = pmesh->GetFaceInformation(f);
+      if (type==FaceType::Interior && face.IsInterior())
+      {
+         SetFaceDofsScatterIndices1(face, face_id);
+         if(face.IsShared())
+         {
+            SetSharedFaceDofsScatterIndices2(face, face_id);
+         }
+         else
+         {
+            SetFaceDofsScatterIndices2(face, face_id);
+         }
+         face_id++;
+      }
+      else if(type==FaceType::Boundary && face.IsBoundary())
+      {
+         SetFaceDofsScatterIndices1(face,face_id);
+         face_id++;
+      }
+   }
+   MFEM_VERIFY(face_id==nface, "Unexpected number of faces.");
+   
+   gather_offsets.PartialSum();
+}
+
+void FaceElementRestriction::SetFaceDofsGatherIndices1(const Mesh::FaceInformation &face, const int face_index)
+{
+   MFEM_ASSERT(!(face.IsNonconformingCoarse()),
+               "This method should not be used on nonconforming coarse faces.");
+   const int elem_index = face.element[0].index;
+   
+   auto fe_t = dynamic_cast<const TensorBasisElement *>(fes->GetTypicalFE());
+   auto dof_map = fe_t->GetDofMap();
+   Array<int> vdofs;
+   fes->GetElementVDofs(elem_index, vdofs);
+
+   for (int i_dof_elem1 = 0; i_dof_elem1 < elem_dofs; ++i_dof_elem1)
+   {
+      const int edid = dof_map[i_dof_elem1];
+      const int gdid = (edid < 0)? - 1 - vdofs[-edid-1] : vdofs[edid]; 
+      const int restriction_dof_elem1 = 0 + i_dof_elem1*nside + face_index*nside*elem_dofs;
+      
+      if(gdid < 0)
+      {
+         gather_indices[gather_offsets[-1-gdid]++] = -1-restriction_dof_elem1;
+      }
+      else
+      {
+         gather_indices[gather_offsets[gdid]++] = restriction_dof_elem1;
+      }
+   }
+}
+
+void FaceElementRestriction::SetFaceDofsGatherIndices2(
+   const Mesh::FaceInformation &face,
+   const int face_index)
+{
+   MFEM_ASSERT(face.IsLocal(),
+               "This method should only be used on local faces.");
+   const int elem_index = face.element[1].index;
+   
+   auto fe_t = dynamic_cast<const TensorBasisElement *>(fes->GetTypicalFE());
+   auto dof_map = fe_t->GetDofMap();
+   Array<int> vdofs;
+   fes->GetElementVDofs(elem_index, vdofs);
+
+   for (int i_dof_elem2 = 0; i_dof_elem2 < elem_dofs; ++i_dof_elem2)
+   {
+      const int edid = dof_map[i_dof_elem2];
+      const int gdid = (edid < 0)? - 1 - vdofs[-edid-1] : vdofs[edid]; 
+      const int restriction_dof_elem2 = 1 + i_dof_elem2*nside + face_index*nside*elem_dofs;
+      
+      if(gdid < 0)
+      {
+         gather_indices[gather_offsets[-1-gdid]++] = -1-restriction_dof_elem2;
+      }
+      else
+      {
+         gather_indices[gather_offsets[gdid]++] = restriction_dof_elem2;
+      }
+   }
+}
+
+void FaceElementRestriction::ComputeGatherIndices()
+{
+   // Computation of gather_indices
+   int f_ind = 0;
+   for (int f = 0; f < fes->GetNF(); ++f)
+   {
+      Mesh::FaceInformation face = pmesh->GetFaceInformation(f);
+      if (face.IsOfFaceType(type))
+      {
+         SetFaceDofsGatherIndices1(face,f_ind);
+         if (type==FaceType::Interior && face.IsLocal())
+         {
+            SetFaceDofsGatherIndices2(face,f_ind);
+         }
+         f_ind++;
+      }
+   }
+   MFEM_VERIFY(f_ind==nface, "Unexpected number of faces.");
+
+   // Reset offsets to their correct value
+   for (int i = ndofs; i > 0; --i)
+   {
+      gather_offsets[i] = gather_offsets[i - 1];
+   }
+   gather_offsets[0] = 0;
+}
+
+FaceElementRestriction::FaceElementRestriction(const FiniteElementSpace &fes_, 
+                            const FaceType type) : 
+                            fes(&fes_),
+                            pfes(dynamic_cast<const ParFiniteElementSpace *>(fes)), 
+                            pmesh(pfes->GetParMesh()),
+                            nface(fes->GetNFbyType(type)),
+                            elem_dofs(fes->GetTypicalFE()->GetDof()),
+                            vsize(fes->GetVSize()),
+                            type(type),
+                            nside(type==FaceType::Interior? 2 : 1),
+                            ndofs(fes->GetNDofs())
+{
+   
+   height = nside*nface*elem_dofs;
+   width = vsize;
+   
+   gather_indices.SetSize(height);
+   scatter_indices.SetSize(height);
+   gather_offsets.SetSize(ndofs+1);
+   
+   ComputeScatterIndicesAndOffsets();
+   ComputeGatherIndices();
+   
+}
+
+void FaceElementRestriction::Mult(const Vector &x, Vector &y) const
+{
+   
+   Vector face_nbr_data = GetLVectorFaceNbrData(*fes, x, type);
+   
+   if(nface==0) return;
+   
+   auto d_indices = scatter_indices.Read();
+   auto d_x_loc = x.Read();
+   auto d_x_shared = face_nbr_data.Read();
+   auto d_y = y.Write();
+   
+   const int threshold = ndofs;
+   
+   mfem::forall(nface, [=] MFEM_HOST_DEVICE (int face_id)
+   {
+      for (int side = 0; side < nside; side++)
+      {
+         for(int i_elem_dof = 0; i_elem_dof < elem_dofs; i_elem_dof++)
+         {
+            int idx = d_indices[side + i_elem_dof * nside + elem_dofs * face_id * nside];
+            if(side == 1 && (idx>=threshold || idx<=-1-threshold)) // shared
+            {
+               d_y[side + i_elem_dof * nside + elem_dofs * face_id * nside] 
+               = (idx<0)? -d_x_shared[-1-(idx+threshold)] : d_x_shared[idx-threshold];
+            }
+            else
+            {
+               d_y[side + i_elem_dof * nside + elem_dofs * face_id * nside] = (idx<0) ? -d_x_loc[-1-idx] : d_x_loc[idx];
+            }
+         }
+      }
+   });
+   
+}
+
+void FaceElementRestriction::AddMultTranspose(const Vector &x, Vector &y, const real_t a) const
+{
+   if(nface==0) return;
+   auto d_x = x.Read();
+   auto d_y = y.ReadWrite();
+   auto d_offsets = gather_offsets.Read();
+   auto d_indices = gather_indices.Read();
+   
+   const int threshold = ndofs;
+
+   mfem::forall(ndofs, [=] MFEM_HOST_DEVICE (int i_dof)
+   {
+      const int offset = d_offsets[i_dof];
+      const int next_offset = d_offsets[i_dof + 1];
+      real_t dof_value = 0;
+      
+      for (int j = offset; j < next_offset; ++j)
+      {
+         int idx_j = d_indices[j];
+         dof_value += (idx_j<0)? -d_x[-1-idx_j] : d_x[idx_j];
+      }
+      d_y[i_dof] += a * dof_value;
+   });
+   
+}
+
 } // namespace mfem

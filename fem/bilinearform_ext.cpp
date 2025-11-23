@@ -251,6 +251,14 @@ PABilinearFormExtension::PABilinearFormExtension(BilinearForm *form)
    elem_restrict = NULL;
    int_face_restrict_lex = NULL;
    bdr_face_restrict_lex = NULL;
+   int_face_elem_restrict = NULL;
+   bdr_face_elem_restrict = NULL;
+}
+
+PABilinearFormExtension::~PABilinearFormExtension()
+{
+   if(int_face_elem_restrict) delete int_face_elem_restrict;
+   if(bdr_face_elem_restrict) delete bdr_face_elem_restrict;
 }
 
 void PABilinearFormExtension::SetupRestrictionOperators(const L2FaceValues m)
@@ -299,6 +307,16 @@ void PABilinearFormExtension::SetupRestrictionOperators(const L2FaceValues m)
          int_face_dXdn.SetSize(int_face_restrict_lex->Height());
          int_face_dYdn.SetSize(int_face_restrict_lex->Height());
       }
+   }
+   
+   // Construct face element restriction operators only if the bilinear form has
+   // interior or boundary face integrators
+   if (int_face_elem_restrict == NULL && a->GetFBFI()->Size() > 0)
+   {
+      int_face_elem_restrict = new FaceElementRestriction(*trial_fes, FaceType::Interior);
+      int_face_elem_X.SetSize(int_face_elem_restrict->Height(), Device::GetMemoryType());
+      int_face_elem_Y.SetSize(int_face_elem_restrict->Height(), Device::GetMemoryType());
+      int_face_elem_Y.UseDevice(true); // ensure 'int_face_elem_Y = 0.0' is done on device
    }
 
    const bool has_bdr_integs = (a->GetBFBFI()->Size() > 0 ||
@@ -368,6 +386,14 @@ void PABilinearFormExtension::SetupRestrictionOperators(const L2FaceValues m)
          MFEM_WARNING("Missing " << missing_bdr_elems << " boundary elements "
                       "for boundary faces.");
       }
+   }
+   
+   if (bdr_face_elem_restrict == NULL && has_bdr_integs)
+   {
+      bdr_face_elem_restrict = new FaceElementRestriction(*trial_fes, FaceType::Boundary);
+      bdr_face_elem_X.SetSize(bdr_face_elem_restrict->Height(), Device::GetMemoryType());
+      bdr_face_elem_Y.SetSize(bdr_face_elem_restrict->Height(), Device::GetMemoryType());
+      bdr_face_elem_Y.UseDevice(true); // ensure 'bdr_face_elem_Y = 0.0' is done on device
    }
 }
 
@@ -505,6 +531,17 @@ void PABilinearFormExtension::Update()
    elem_restrict = nullptr;
    int_face_restrict_lex = nullptr;
    bdr_face_restrict_lex = nullptr;
+   if(int_face_elem_restrict)
+   {
+      delete int_face_elem_restrict;
+      int_face_elem_restrict = nullptr;
+   }
+   if(bdr_face_elem_restrict)
+   {
+      delete bdr_face_elem_restrict;
+      bdr_face_elem_restrict = nullptr;
+   }
+   
 }
 
 void PABilinearFormExtension::FormSystemMatrix(const Array<int> &ess_tdof_list,
@@ -643,6 +680,35 @@ void PABilinearFormExtension::Mult(const Vector &x, Vector &y) const
          }
       }
    }
+   
+   if (int_face_elem_restrict && iFISz>0)
+   {
+      
+      const Vector *x_dg = &x;
+#ifdef MFEM_USE_MPI
+      ParGridFunction x_pgf;
+      auto *pfes = dynamic_cast<ParFiniteElementSpace*>(a->FESpace());
+      if (pfes)
+      {
+         x_pgf.MakeRef(pfes, const_cast<Vector&>(x), 0);
+         x_dg = &x_pgf;
+      }
+#endif
+
+      int_face_elem_restrict->Mult(*x_dg, int_face_elem_X);
+      if (int_face_elem_X.Size() > 0)
+      {
+         int_face_elem_Y = 0.0;
+
+         for (int i = 0; i < iFISz; ++i)
+         {
+            intFaceIntegrators[i]->AddMultPAFaceElement(int_face_elem_X, int_face_elem_Y);
+         }
+         int_face_elem_restrict->AddMultTranspose(int_face_elem_Y, y);
+      }
+   }
+   
+   
 
    Array<BilinearFormIntegrator*> &bdr_integs = *a->GetBBFI();
    Array<BilinearFormIntegrator*> &bdr_face_integs = *a->GetBFBFI();
@@ -691,6 +757,33 @@ void PABilinearFormExtension::Mult(const Vector &x, Vector &y) const
          {
             bdr_face_restrict_lex->NormalDerivativeAddMultTranspose(bdr_face_dYdn, y);
          }
+      }
+   }
+   
+   if (bdr_face_elem_restrict && has_bdr_integs)
+   {
+      
+      const Vector *x_dg = &x;
+#ifdef MFEM_USE_MPI
+      ParGridFunction x_pgf;
+      auto *pfes = dynamic_cast<ParFiniteElementSpace*>(a->FESpace());
+      if (pfes)
+      {
+         x_pgf.MakeRef(pfes, const_cast<Vector&>(x), 0);
+         x_dg = &x_pgf;
+      }
+#endif
+
+      bdr_face_elem_restrict->Mult(*x_dg, bdr_face_elem_X);
+      if (bdr_face_elem_X.Size() > 0)
+      {
+         bdr_face_elem_Y = 0.0;
+
+         for (int i = 0; i < n_bdr_face_integs; ++i)
+         {
+            bdr_face_integs[i]->AddMultPAFaceElement(bdr_face_elem_X, bdr_face_elem_Y);
+         }
+         bdr_face_elem_restrict->AddMultTranspose(bdr_face_elem_Y, y);
       }
    }
 }

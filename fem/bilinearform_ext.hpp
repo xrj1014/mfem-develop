@@ -76,12 +76,17 @@ protected:
    mutable Vector bdr_face_X, bdr_face_Y;
    mutable Vector int_face_dXdn, int_face_dYdn;
    mutable Vector bdr_face_dXdn, bdr_face_dYdn;
+   mutable Vector int_face_elem_X, int_face_elem_Y;
+   mutable Vector bdr_face_elem_X, bdr_face_elem_Y;
    const Operator *elem_restrict; // Not owned
    const FaceRestriction *int_face_restrict_lex; // Not owned
    const FaceRestriction *bdr_face_restrict_lex; // Not owned
+   FaceElementRestriction *int_face_elem_restrict; // owned
+   FaceElementRestriction *bdr_face_elem_restrict; // owned
 
 public:
    PABilinearFormExtension(BilinearForm*);
+   ~PABilinearFormExtension();
 
    void Assemble() override;
    void AssembleDiagonal(Vector &diag) const override;

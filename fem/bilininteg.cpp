@@ -223,6 +223,11 @@ void BilinearFormIntegrator::AddMultPAFaceNormalDerivatives(
    MFEM_ABORT("Not implemented.");
 }
 
+void BilinearFormIntegrator::AddMultPAFaceElement(const Vector &x, Vector &y) const
+{
+   MFEM_ABORT("Not implemented.");
+}
+
 void BilinearFormIntegrator::AssembleElementVector(
    const FiniteElement &el, ElementTransformation &Tr, const Vector &elfun,
    Vector &elvect)

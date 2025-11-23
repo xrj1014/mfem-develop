@@ -321,6 +321,8 @@ public:
    */
    virtual void AddMultPAFaceNormalDerivatives(const Vector &x, const Vector &dxdn,
                                                Vector &y, Vector &dydn) const;
+                                               
+   virtual void AddMultPAFaceElement(const Vector &x, Vector &y) const;
 
    virtual ~BilinearFormIntegrator() { }
 };

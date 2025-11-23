@@ -1123,6 +1123,55 @@ public:
    const Array<int> &GatherMap() const override;
 };
 
+class FaceElementRestriction : public Operator
+{
+
+protected:
+    const FiniteElementSpace *fes;
+    const ParFiniteElementSpace *pfes;  
+    ParMesh *pmesh;
+    int nface;
+    int elem_dofs;
+    int vsize;
+    const FaceType type;
+    int nside;
+    int ndofs;
+    Array<int> gather_indices;
+    Array<int> gather_offsets;
+    Array<int> scatter_indices;
+    
+    void ComputeScatterIndicesAndOffsets();
+    void ComputeGatherIndices();
+    
+    void SetFaceDofsScatterIndices1(const Mesh::FaceInformation &face, const int face_index);
+    void SetSharedFaceDofsScatterIndices2(const Mesh::FaceInformation &face, const int face_index);
+    void SetFaceDofsScatterIndices2(const Mesh::FaceInformation &face, const int face_index);
+    void SetFaceDofsGatherIndices1(const Mesh::FaceInformation &face,const int face_index);
+    void SetFaceDofsGatherIndices2(const Mesh::FaceInformation &face,const int face_index);
+    
+public:
+    FaceElementRestriction(const FiniteElementSpace &fes_, 
+                            const FaceType type);
+    
+    /** 
+       @param[in]  x The L-vector degrees of freedom.
+       @param[out] y The face E-Vector degrees of freedom with the given format:
+                     2 x nelemdof x nface
+                     where nf is the number of interior or boundary faces
+                     requested by @a type in the constructor. */
+    void Mult(const Vector &x, Vector &y) const;
+    
+    /** 
+       @param[in]  x The face E-Vector degrees of freedom with the given format:
+                     2 x nelemdof x nface
+                     where nf is the number of interior or boundary faces
+                     requested by @a type in the constructor.
+       @param[in,out] y The L-vector degrees of freedom.
+       @param[in]  a Scalar coefficient for addition. */
+    void AddMultTranspose(const Vector &x, Vector &y,
+                         const real_t a = 1.0) const;
+};
+
 /** @brief Convert a dof face index from Native ordering to lexicographic
     ordering for quads and hexes.
 
